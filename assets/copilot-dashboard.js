@@ -262,6 +262,7 @@
           };
       
           state.availableRegions = ["all"];
+          let renderedReport = null;
           let lastParsedCsvText = null;
           let lastParsedCsvMeta = null;
           let lastParsedAgentCsvText = null;
@@ -3924,15 +3925,15 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
             return Number(value.toFixed(digits)).toString();
           }
 
-          function formatTrendAxisTick(value) {
+          function formatTrendAxisTick(value, metric = state.filters.metric, view = state.trendView) {
             const numeric = normalizeTrendValue(value);
-            if (state.filters.metric === "adoption") {
+            if (metric === "adoption") {
               const abs = Math.abs(numeric);
               const digits = abs >= 10 ? 1 : (abs >= 1 ? 1 : 2);
               return `${formatTrendFixed(numeric, digits)}%`;
             }
-            if (state.trendView === "average") {
-              if (state.filters.metric === "hours") {
+            if (view === "average") {
+              if (metric === "hours") {
                 const abs = Math.abs(numeric);
                 if (abs >= 10) {
                   return formatTrendFixed(numeric, 1);
@@ -3951,7 +3952,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
               }
               return formatTrendFixed(numeric, 3);
             }
-            if (state.filters.metric === "hours") {
+            if (metric === "hours") {
               return hoursFormatter.format(numeric);
             }
             return numberFormatter.format(numeric);
@@ -9281,6 +9282,11 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
           }
       
           function persistFilterPreferences() {
+            // Keep corrupt saved bounds intact until the user corrects them, even across repeated reloads.
+            const { timeframe, customRangeInvalid, customStart, customEnd } = state.filters;
+            if (timeframe === "custom" && customRangeInvalid && !(customStart && customEnd && customStart > customEnd)) {
+              return;
+            }
             if (!state.rows || !state.rows.length) {
               return;
             }
@@ -9367,19 +9373,18 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
             }
 
             if (state.filters.timeframe === "custom") {
-              const start = parseDateInputValue(preferences.customStart);
-              const end = parseDateInputValue(preferences.customEnd);
-              if (start && end) {
-                state.filters.customStart = start;
-                state.filters.customEnd = end;
-                state.filters.customRangeInvalid = start > end;
-                if (dom.customRangeStart) {
-                  dom.customRangeStart.value = preferences.customStart;
-                }
-                if (dom.customRangeEnd) {
-                  dom.customRangeEnd.value = preferences.customEnd;
-                }
-              }
+              // A missing endpoint is intentional. Never roll a malformed date into a different month.
+              const readEndpoint = value => {
+                if (value == null || value === "") return null;
+                const date = typeof value === "string" && parseDateInputValue(value);
+                return date && toDateInputValue(date) === value ? date : undefined;
+              };
+              const start = readEndpoint(preferences.customStart);
+              const end = readEndpoint(preferences.customEnd);
+              state.filters.customStart = start ?? null;
+              state.filters.customEnd = end ?? null;
+              state.filters.customRangeInvalid = start === undefined || end === undefined ||
+                Boolean(start && end && start > end);
             } else {
               state.filters.customStart = state.earliestDate ? new Date(state.earliestDate.getTime()) : null;
               state.filters.customEnd = state.latestDate ? new Date(state.latestDate.getTime()) : null;
@@ -10785,7 +10790,25 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
             });
           }
       
+          // Filters can change before the debounced redraw. Only export a complete view.
+          function reportSelection() {
+            const { organization, country, timeframe, customStart, customEnd, aggregate, metric, group } = state.filters;
+            return JSON.stringify([[...organization], [...country], timeframe, customStart, customEnd, aggregate, metric, group]);
+          }
+
+          function isCurrentReport(report) {
+            return report && report === renderedReport && report.rows === state.rows &&
+              report.selection === reportSelection();
+          }
+
+          function reportReady(report = renderedReport) {
+            if (isCurrentReport(report)) return true;
+            showToast("Export stopped", "The selection changed. Check the updated report and export again.", "error");
+            return false;
+          }
+
           function renderDashboard() {
+            renderedReport = null;
             updateSeriesToggleState();
             updateSeriesDetailModeButton();
             updateCustomRangeHint();
@@ -10995,6 +11018,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
             }
             setTrendColorControlsVisibility(state.filters.metric !== "hours");
             updateExportDetailOption();
+            renderedReport = { rows: state.rows, selection: reportSelection() };
           }
           function handleCustomRangeChange() {
             if (!dom.customRangeStart || !dom.customRangeEnd) {
@@ -11072,7 +11096,9 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
               return;
             }
             if (state.filters.customRangeInvalid) {
-              dom.customRangeHint.textContent = "Start date must be on or before end date.";
+              dom.customRangeHint.textContent = state.filters.customStart && state.filters.customEnd
+                ? "Start date must be on or before end date."
+                : "Saved date is invalid. Choose a valid date range before exporting.";
               dom.customRangeHint.hidden = false;
               return;
             }
@@ -13777,6 +13803,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
           }
       
           function exportEnabledLicensesChart({ backgroundColor = null, fileSuffix = "", includeValues = null } = {}) {
+            if (!reportReady()) return;
             const chart = state.charts.enabledLicenses;
             if (!chart || !chart.canvas) {
               return;
@@ -14604,6 +14631,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
         }
 
         function exportReturningUsersImage() {
+          if (!reportReady()) return;
           const chart = state.charts.returningUsers;
           if (!chart) {
             return;
@@ -15356,6 +15384,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
         }
 
         function exportGoalMetricsCsv() {
+          if (!reportReady()) return;
           const goalMetrics = state.latestGoalMetrics;
           const goal1 = goalMetrics && goalMetrics.goal1 ? goalMetrics.goal1 : null;
           const weekly = goal1 && Array.isArray(goal1.weekly) ? goal1.weekly : [];
@@ -15447,6 +15476,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
         }
 
         function exportReturningUsersCsv() {
+          if (!reportReady()) return;
           if (!state.latestReturningAggregates) {
             return;
           }
@@ -15474,6 +15504,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
         }
 
         function exportUsageTrendImage() {
+          if (!reportReady()) return;
           const chart = state.charts.usageTrend;
           if (!chart) {
             return;
@@ -15483,6 +15514,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
         }
 
         function exportUsageTrendCsv() {
+          if (!reportReady()) return;
           const rows = Array.isArray(state.latestUsageTrendRows) ? state.latestUsageTrendRows : [];
           if (!rows.length) {
             return;
@@ -15507,6 +15539,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
         }
 
         function exportUsageIntensityCsv() {
+          if (!reportReady()) return;
           const rows = collectUsageIntensityRows();
           if (!rows.length) {
             return;
@@ -15532,6 +15565,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
         }
 
         function exportAdoptionCsv() {
+          if (!reportReady()) return;
           const adoption = state.latestAdoption;
           const apps = adoption && Array.isArray(adoption.apps) ? adoption.apps : [];
           if (!apps.length) {
@@ -15708,7 +15742,10 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
       
             const datasets = buildTrendDatasets(periods, metric, detailMode, "main");
       
-            const options = createTrendChartOptions(() => state.latestTrendPeriods, false);
+            const options = createTrendChartOptions(() => periods, false);
+            // The live controls can change while the exported frames are drawn.
+            const view = state.trendView;
+            options.scales.y.ticks.callback = value => formatTrendAxisTick(value, metric, view);
       
             options.animation = false;
       
@@ -16161,6 +16198,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
           }
       
           async function exportTrendTotalsToExcel() {
+            if (!reportReady()) return;
             if (typeof XLSX === "undefined" || !XLSX.utils || (!XLSX.writeFile && !XLSX.write)) {
               showExportHint("Excel export library not available.", true);
               return;
@@ -16295,6 +16333,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
           }
 
           async function exportFullReportToExcel() {
+            if (!reportReady()) return;
             if (typeof XLSX === "undefined" || !XLSX.utils || (!XLSX.writeFile && !XLSX.write)) {
               showExportHint("Excel export library not available.", true);
               return;
@@ -16833,7 +16872,14 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
               showExportHint("No data matches the current filters.", true);
               return;
             }
+            const report = renderedReport;
+            const agents = state.agentHub?.datasets?.agents?.rows;
+            const changed = new Error("PDF selection changed");
+            const checkReport = () => {
+              if (!isCurrentReport(report) || agents !== state.agentHub?.datasets?.agents?.rows) throw changed;
+            };
             try {
+              checkReport();
               showToast("Preparing PDF report...", "", "info");
               const aggregates = computeAggregates(filtered);
               const organizationAggregates = computeAggregates(filtered, "organization");
@@ -16870,7 +16916,9 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
               const aggregateLabel = state.filters.aggregate === "weekly"
                 ? "Weekly"
                 : (state.filters.aggregate === "monthly" ? "Monthly" : String(state.filters.aggregate || ""));
-              const metricLabel = state.filters.metric === "hours" ? "Assisted hours" : "Actions";
+              const metricLabel = state.filters.metric === "hours"
+                ? "Assisted hours"
+                : (state.filters.metric === "adoption" ? "Active users (%)" : "Actions");
               const filtersLine = `Metric: ${metricLabel} \u00b7 Aggregation: ${aggregateLabel} \u00b7 Timeframe: ${timeframeLabel}`;
               const wrappedFilters = pdf.splitTextToSize(filtersLine, pageWidth - margin * 2);
               pdf.text(wrappedFilters, margin, y);
@@ -17067,6 +17115,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
                     pageY += 20;
                   }
                   const canvas = await html2canvas(element, buildPdfCaptureOptions());
+                  checkReport();
                   const imageData = canvas.toDataURL("image/png", 1);
                   const ratio = canvas.height && canvas.width ? canvas.height / canvas.width : 0.75;
                   const contentWidth = pageWidth - margin * 2;
@@ -17132,6 +17181,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
                 return;
               }
 
+              checkReport();
               const filename = `copilot-dashboard-report-${formatTimestamp()}.pdf`;
               if (typeof pdf.output === "function") {
                 const blob = pdf.output("blob");
@@ -17149,12 +17199,17 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
                 showToast("PDF saved", filename, "info");
               }
             } catch (error) {
+              if (error === changed) {
+                showToast("PDF export stopped", "The report changed. No file was saved. Check the filters and export again.", "error");
+                return;
+              }
               logError("PDF export failed", error);
               showToast("Unable to export PDF report.", "", "error");
             }
           }
       
           async function exportChartAsPNG() {
+            if (!reportReady()) return;
       
             const chart = state.charts.trend;
       
@@ -17231,9 +17286,10 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
       
           let isExportingGif = false;
       
-          async function exportTrendChartGif({ detailMode = "respect", scale = 2, frameDelay = 90, framesPerPoint = 6, holdDelayMultiplier = 12 } = {}) {
+          async function exportTrendChartGif({ report, detailMode = "respect", scale = 2, frameDelay = 90, framesPerPoint = 6, holdDelayMultiplier = 12 } = {}) {
       
             const workerUrl = await getGifWorkerUrl();
+            if (!reportReady(report)) return null;
       
             if (!workerUrl) {
       
@@ -17410,6 +17466,8 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
       
       
           async function exportChartAnimation() {
+            const report = renderedReport;
+            if (!reportReady(report)) return;
       
             const chart = state.charts.trend;
       
@@ -17433,6 +17491,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
               showExportHint("Loading GIF export library...", false);
               try {
                 await ensureGifLibraryLoaded();
+                if (!reportReady(report)) return;
               } catch (error) {
                 logWarn("GIF library failed to load", error);
                 showExportHint("GIF export library is unavailable.", true);
@@ -17460,7 +17519,8 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
       
               const detailMode = state.seriesDetailMode === "none" ? "none" : (includeDetails ? "all" : "respect");
       
-              const blob = await exportTrendChartGif({ detailMode, scale: 2, frameDelay: 90, framesPerPoint: 6, holdDelayMultiplier: 14 });
+              const blob = await exportTrendChartGif({ report, detailMode, scale: 2, frameDelay: 90, framesPerPoint: 6, holdDelayMultiplier: 14 });
+              if (!blob) return;
       
               const filename = `copilot-trend-${formatTimestamp()}.gif`;
               const result = await saveOrDownloadBlob(blob, filename, {

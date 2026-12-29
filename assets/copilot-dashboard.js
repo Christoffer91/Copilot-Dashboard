@@ -13,10 +13,137 @@
   }
   // ══════════════════════════════════════════════════════════════════════════════
 
+  // The offline verifier imports these calculations without starting the UI.
+  if (typeof document === "undefined" && typeof module !== "undefined") {
+    module.exports = { generateReturningSeries, returningPercentages };
+    return;
+  }
+
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", initializeDashboard);
   } else {
     initializeDashboard();
+  }
+
+  function generateReturningSeries(aggregates, interval) {
+    const normalizedInterval = interval === "monthly" ? "monthly" : "weekly";
+    if (!aggregates) {
+      return {
+        labels: [],
+        keys: [],
+        totals: [],
+        returningCounts: [],
+        unitLabel: normalizedInterval === "monthly" ? "month" : "week"
+      };
+    }
+    if (normalizedInterval === "monthly") {
+      const timeline = Array.isArray(aggregates.weeklyTimeline) ? aggregates.weeklyTimeline : [];
+      if (!timeline.length) {
+        return {
+          labels: [],
+          keys: [],
+          totals: [],
+          returningCounts: [],
+          unitLabel: "month"
+        };
+      }
+      const monthMap = new Map();
+      timeline.forEach(entry => {
+        const entryDate = entry && entry.date instanceof Date ? entry.date : null;
+        if (!entryDate) {
+          return;
+        }
+        const monthKey = `${entryDate.getUTCFullYear()}-${pad(entryDate.getUTCMonth() + 1)}`;
+        let accumulator = monthMap.get(monthKey);
+        if (!accumulator) {
+          accumulator = {
+            key: monthKey,
+            label: formatMonthYear(entryDate),
+            users: new Set()
+          };
+          monthMap.set(monthKey, accumulator);
+        }
+        const userSet = entry && entry.returningUsers instanceof Set ? entry.returningUsers : new Set();
+        userSet.forEach(user => accumulator.users.add(user));
+      });
+      const sortedMonths = Array.from(monthMap.values())
+        .sort((a, b) => a.key.localeCompare(b.key));
+      const comparableMonths = sortedMonths.slice(1);
+      const totals = comparableMonths.map(month => month.users.size);
+      const returningCounts = comparableMonths.map((month, index) => {
+        let returning = 0;
+        month.users.forEach(user => {
+          if (sortedMonths[index].users.has(user)) {
+            returning += 1;
+          }
+        });
+        return returning;
+      });
+      return {
+        labels: comparableMonths.map(month => month.label),
+        keys: comparableMonths.map(month => month.key),
+        totals,
+        returningCounts,
+        unitLabel: "month"
+      };
+    }
+    const timeline = Array.isArray(aggregates.weeklyTimeline) && aggregates.weeklyTimeline.length
+      ? aggregates.weeklyTimeline
+      : (Array.isArray(aggregates.periods) ? aggregates.periods : []);
+    if (!timeline.length) {
+      return {
+        labels: [],
+        keys: [],
+        totals: [],
+        returningCounts: [],
+        unitLabel: "week"
+      };
+    }
+    const weeks = timeline.map(entry => {
+      const date = entry && entry.date instanceof Date ? entry.date : null;
+      const label = entry && typeof entry.label === "string" && entry.label.trim()
+        ? entry.label
+        : (date ? formatShortDate(date) : "");
+      const users = entry && entry.returningUsers instanceof Set ? entry.returningUsers : new Set();
+      return { label, users };
+    }).filter(entry => entry.label);
+    const comparableWeeks = weeks.slice(1);
+    const totals = comparableWeeks.map(week => week.users.size);
+    const returningCounts = comparableWeeks.map((week, index) => {
+      let returning = 0;
+      week.users.forEach(user => {
+        if (weeks[index].users.has(user)) {
+          returning += 1;
+        }
+      });
+      return returning;
+    });
+    return {
+      labels: comparableWeeks.map(week => week.label),
+      keys: comparableWeeks.map(week => week.label),
+      totals,
+      returningCounts,
+      unitLabel: "week"
+    };
+  }
+
+  function returningPercentages({ returningCounts, totals }) {
+    return returningCounts.map((value, index) => {
+      const total = totals[index] || 0;
+      return total ? (value / total) * 100 : 0;
+    });
+  }
+
+  function formatMonthYear(date) {
+    return date.toLocaleString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+  }
+
+  function formatShortDate(date) {
+    return date.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  }
+
+  function pad(value) {
+    return String(value).padStart(2, "0");
   }
 
   function initializeDashboard() {
@@ -14304,108 +14431,6 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
             }
           }
       
-          function generateReturningSeries(aggregates, interval) {
-            const normalizedInterval = interval === "monthly" ? "monthly" : "weekly";
-            if (!aggregates) {
-              return {
-                labels: [],
-                keys: [],
-                totals: [],
-                returningCounts: [],
-                unitLabel: normalizedInterval === "monthly" ? "month" : "week"
-              };
-            }
-            if (normalizedInterval === "monthly") {
-              const timeline = Array.isArray(aggregates.weeklyTimeline) ? aggregates.weeklyTimeline : [];
-              if (!timeline.length) {
-                return {
-                  labels: [],
-                  keys: [],
-                  totals: [],
-                  returningCounts: [],
-                  unitLabel: "month"
-                };
-              }
-              const monthMap = new Map();
-              timeline.forEach(entry => {
-                const entryDate = entry && entry.date instanceof Date ? entry.date : null;
-                if (!entryDate) {
-                  return;
-                }
-                const monthKey = `${entryDate.getUTCFullYear()}-${pad(entryDate.getUTCMonth() + 1)}`;
-                let accumulator = monthMap.get(monthKey);
-                if (!accumulator) {
-                  accumulator = {
-                    key: monthKey,
-                    label: formatMonthYear(entryDate),
-                    users: new Set()
-                  };
-                  monthMap.set(monthKey, accumulator);
-                }
-                const userSet = entry && entry.returningUsers instanceof Set ? entry.returningUsers : new Set();
-                userSet.forEach(user => accumulator.users.add(user));
-              });
-              const sortedMonths = Array.from(monthMap.values())
-                .sort((a, b) => a.key.localeCompare(b.key));
-              const comparableMonths = sortedMonths.slice(1);
-              const totals = comparableMonths.map(month => month.users.size);
-              const returningCounts = comparableMonths.map((month, index) => {
-                let returning = 0;
-                month.users.forEach(user => {
-                  if (sortedMonths[index].users.has(user)) {
-                    returning += 1;
-                  }
-                });
-                return returning;
-              });
-              return {
-                labels: comparableMonths.map(month => month.label),
-                keys: comparableMonths.map(month => month.key),
-                totals,
-                returningCounts,
-                unitLabel: "month"
-              };
-            }
-            const timeline = Array.isArray(aggregates.weeklyTimeline) && aggregates.weeklyTimeline.length
-              ? aggregates.weeklyTimeline
-              : (Array.isArray(aggregates.periods) ? aggregates.periods : []);
-            if (!timeline.length) {
-              return {
-                labels: [],
-                keys: [],
-                totals: [],
-                returningCounts: [],
-                unitLabel: "week"
-              };
-            }
-            const weeks = timeline.map(entry => {
-              const date = entry && entry.date instanceof Date ? entry.date : null;
-              const label = entry && typeof entry.label === "string" && entry.label.trim()
-                ? entry.label
-                : (date ? formatShortDate(date) : "");
-              const users = entry && entry.returningUsers instanceof Set ? entry.returningUsers : new Set();
-              return { label, users };
-            }).filter(entry => entry.label);
-            const comparableWeeks = weeks.slice(1);
-            const totals = comparableWeeks.map(week => week.users.size);
-            const returningCounts = comparableWeeks.map((week, index) => {
-              let returning = 0;
-              week.users.forEach(user => {
-                if (weeks[index].users.has(user)) {
-                  returning += 1;
-                }
-              });
-              return returning;
-            });
-            return {
-              labels: comparableWeeks.map(week => week.label),
-              keys: comparableWeeks.map(week => week.label),
-              totals,
-              returningCounts,
-              unitLabel: "week"
-            };
-          }
-
           function resolveReturningPercentageAxisMin(values) {
             const validValues = Array.isArray(values)
               ? values.filter(value => Number.isFinite(value))
@@ -14526,10 +14551,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
             const keys = series.keys || [];
             const totals = series.totals;
             const returningCounts = series.returningCounts;
-            const percentages = returningCounts.map((value, index) => {
-              const total = totals[index] || 0;
-              return total ? (value / total) * 100 : 0;
-            });
+            const percentages = returningPercentages(series);
             const selection = resolveReturningSelection(series, interval);
             const selectedIndex = selection.index;
             const datasetValues = metric === "percentage" ? percentages : returningCounts;
@@ -17960,14 +17982,6 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
             return formatMonthYear(date);
           }
       
-          function formatMonthYear(date) {
-            return date.toLocaleString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
-          }
-      
-          function formatShortDate(date) {
-            return date.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-          }
-
           function datasetExceedsCacheLimit(sizeInBytes) {
             return false;
           }
@@ -18082,10 +18096,6 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
             return normalized;
           }
 
-          function pad(value) {
-            return String(value).padStart(2, "0");
-          }
-      
           function sanitizeLabel(value) {
             if (!value) {
               return "";

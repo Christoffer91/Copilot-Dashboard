@@ -1,117 +1,33 @@
 #!/usr/bin/env node
 
-function generateReturningSeries(timeline, interval = "weekly") {
-  const normalizedInterval = interval === "monthly" ? "monthly" : "weekly";
-  if (!Array.isArray(timeline) || !timeline.length) {
-    return { labels: [], totals: [], returningCounts: [] };
-  }
+import assert from "node:assert/strict";
+import dashboard from "../assets/copilot-dashboard.js";
 
-  if (normalizedInterval === "monthly") {
-    const monthMap = new Map();
-    timeline.forEach(entry => {
-      if (!entry || !(entry.date instanceof Date) || !(entry.users instanceof Set)) {
-        return;
-      }
-      const monthKey = `${entry.date.getUTCFullYear()}-${String(entry.date.getUTCMonth() + 1).padStart(2, "0")}`;
-      if (!monthMap.has(monthKey)) {
-        monthMap.set(monthKey, { key: monthKey, users: new Set() });
-      }
-      const bucket = monthMap.get(monthKey);
-      entry.users.forEach(user => bucket.users.add(user));
-    });
-    const months = Array.from(monthMap.values()).sort((a, b) => a.key.localeCompare(b.key));
-    const totals = months.map(month => month.users.size);
-    const returningCounts = months.map((month, index) => {
-      if (index === 0) {
-        return 0;
-      }
-      let returning = 0;
-      month.users.forEach(user => {
-        if (months[index - 1].users.has(user)) {
-          returning += 1;
-        }
-      });
-      return returning;
-    });
-    return {
-      labels: months.map(month => month.key),
-      totals,
-      returningCounts
-    };
-  }
+const { generateReturningSeries, returningPercentages } = dashboard;
+const weeklyTimeline = [
+  { label: "2025-W01", date: new Date("2025-01-05T00:00:00Z"), returningUsers: new Set(["A", "B"]) },
+  { label: "2025-W02", date: new Date("2025-01-12T00:00:00Z"), returningUsers: new Set(["A", "C"]) },
+  { label: "2025-W05", date: new Date("2025-02-02T00:00:00Z"), returningUsers: new Set(["B", "D"]) },
+  { label: "2025-W06", date: new Date("2025-02-09T00:00:00Z"), returningUsers: new Set(["A", "D"]) }
+];
 
-  const weeks = timeline
-    .filter(entry => entry && entry.label && entry.users instanceof Set)
-    .map(entry => ({ label: entry.label, users: entry.users }));
-  const totals = weeks.map(week => week.users.size);
-  const returningCounts = weeks.map((week, index) => {
-    if (index === 0) {
-      return 0;
-    }
-    let returning = 0;
-    week.users.forEach(user => {
-      if (weeks[index - 1].users.has(user)) {
-        returning += 1;
-      }
-    });
-    return returning;
-  });
-  return {
-    labels: weeks.map(week => week.label),
-    totals,
-    returningCounts
-  };
-}
+// The first period supplies the comparison cohort and has no point of its own.
+// B returns in February but was absent from the immediately preceding week.
+const weekly = generateReturningSeries({ weeklyTimeline }, "weekly");
+assert.deepEqual(weekly.keys, ["2025-W02", "2025-W05", "2025-W06"]);
+assert.deepEqual(weekly.totals, [2, 2, 2]);
+assert.deepEqual(weekly.returningCounts, [1, 0, 1]);
+assert.deepEqual(returningPercentages(weekly), [50, 0, 50]);
 
-function formatPercent(returning, total) {
-  if (!total) {
-    return "0.0%";
-  }
-  return `${((returning / total) * 100).toFixed(1)}%`;
-}
+// Deduplicate within each calendar month before comparing adjacent months.
+const monthly = generateReturningSeries({ weeklyTimeline }, "monthly");
+assert.deepEqual(monthly.keys, ["2025-02"]);
+assert.deepEqual(monthly.totals, [3]);
+assert.deepEqual(monthly.returningCounts, [2]);
+assert.equal(returningPercentages(monthly)[0].toFixed(1), "66.7");
 
-function assertEqual(actual, expected, message) {
-  if (actual !== expected) {
-    throw new Error(`${message}: expected ${expected}, got ${actual}`);
-  }
-}
-
-function runWeeklyCase() {
-  const timeline = [
-    { label: "2025-W01", date: new Date(Date.UTC(2025, 0, 5)), users: new Set(["U1", "U2"]) },
-    { label: "2025-W02", date: new Date(Date.UTC(2025, 0, 12)), users: new Set(["U1", "U3"]) },
-    { label: "2025-W03", date: new Date(Date.UTC(2025, 0, 19)), users: new Set(["U1", "U4"]) }
-  ];
-  const series = generateReturningSeries(timeline, "weekly");
-  const lastIndex = series.labels.length - 1;
-  const returning = series.returningCounts[lastIndex];
-  const total = series.totals[lastIndex];
-  assertEqual(returning, 1, "Weekly returning users");
-  assertEqual(total, 2, "Weekly active users");
-  assertEqual(formatPercent(returning, total), "50.0%", "Weekly returning percentage");
-}
-
-function runMonthlyCase() {
-  const timeline = [
-    { label: "2025-W01", date: new Date(Date.UTC(2025, 0, 5)), users: new Set(["U1", "U2"]) },
-    { label: "2025-W02", date: new Date(Date.UTC(2025, 0, 12)), users: new Set(["U1", "U3"]) },
-    { label: "2025-W05", date: new Date(Date.UTC(2025, 1, 2)), users: new Set(["U1", "U2"]) },
-    { label: "2025-W06", date: new Date(Date.UTC(2025, 1, 9)), users: new Set(["U1", "U4"]) }
-  ];
-  const series = generateReturningSeries(timeline, "monthly");
-  const lastIndex = series.labels.length - 1;
-  const returning = series.returningCounts[lastIndex];
-  const total = series.totals[lastIndex];
-  assertEqual(returning, 2, "Monthly returning users");
-  assertEqual(total, 3, "Monthly active users");
-  assertEqual(formatPercent(returning, total), "66.7%", "Monthly returning percentage");
-}
-
-try {
-  runWeeklyCase();
-  runMonthlyCase();
-  console.log("PASS verify-returning-users");
-} catch (error) {
-  console.error(`FAIL verify-returning-users: ${error.message}`);
-  process.exitCode = 1;
-}
+const emptyWeek = generateReturningSeries({
+  periods: [weeklyTimeline[0], { label: "2025-W02", returningUsers: new Set() }]
+}, "weekly");
+assert.deepEqual(returningPercentages(emptyWeek), [0]);
+console.log("PASS verify-returning-users");

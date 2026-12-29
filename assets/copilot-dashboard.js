@@ -3207,6 +3207,7 @@
             dimensionSummaryBody: document.querySelector("[data-dimension-summary]"),
             groupCaption: document.querySelector("[data-group-caption]"),
             groupValueHeader: document.querySelector("[data-group-value-header]"),
+            groupShareHeader: document.querySelector(".group-table th.share-col"),
             groupBody: document.querySelector("[data-group-body]"),
             viewMoreButton: document.querySelector("[data-view-more]"),
             goalsCard: document.querySelector("[data-goals-card]"),
@@ -11114,26 +11115,10 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
               ? aggregates.actionActiveUsers.size
               : aggregates.activeUsers.size;
             dom.summaryUsers.textContent = numberFormatter.format(summaryActiveUsers);
-            if (aggregates.latestWeek) {
-              const metricValue =
-                state.filters.metric === "hours"
-                  ? `${hoursFormatter.format(aggregates.latestWeek.assistedHours)} hrs`
-                  : numberFormatter.format(Math.round(aggregates.latestWeek.totalActions));
-              setLatestSummary(aggregates.latestWeek.label, metricValue);
-              const delta = aggregates.previousWeek
-                ? state.filters.metric === "hours"
-                  ? aggregates.latestWeek.assistedHours - aggregates.previousWeek.assistedHours
-                  : aggregates.latestWeek.totalActions - aggregates.previousWeek.totalActions
-                : null;
-              dom.summaryLatestNote.textContent =
-                delta == null
-                  ? "No prior period available."
-                  : `Change vs prior period: ${numberFormatter.format(Math.round(delta))}`;
-            } else {
-              setLatestSummary(null, null);
-              dom.summaryLatestNote.textContent = "No latest period available.";
-            }
-      
+            const latest = formatLatestMetricForAggregates(aggregates);
+            setLatestSummary(latest.periodLabel, latest.metricValue);
+            dom.summaryLatestNote.textContent = latest.note;
+
             dom.summaryActionsNote.textContent = `Across ${aggregates.filteredCount} records (avg ${numberFormatter.format(Math.round(aggregates.averageActionsPerUser))} actions per active user).`;
             dom.summaryHoursNote.textContent = `Average ${hoursFormatter.format(aggregates.averageHoursPerUser)} hrs per active user.`;
             const activeUserCount = summaryActiveUsers;
@@ -11848,6 +11833,7 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
             const actionActiveUsers = new Set();
             const enabledUsers = new Set();
             const groupMap = new Map();
+            const showGroupAdoption = state.filters.metric === "adoption" && !groupOverride;
             const periodMap = new Map();
             const userTotals = new Map();
             const last30Cutoff = state.latestDate instanceof Date
@@ -12149,6 +12135,12 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
               if (rowSelectedActions > 0 || rowSelectedHours > 0) {
                 groupBucket.users.add(personKey);
               }
+              // The group covers the entire filtered range. Count a person once across
+              // periods and use the same actions-only definition as the trend.
+              if (showGroupAdoption) {
+                if (rowSelectedActions > 0) (groupBucket.adoptionUsers ??= new Set()).add(personKey);
+                if (isCopilotEnabled) (groupBucket.enabledUsers ??= new Set()).add(personKey);
+              }
       
               Object.entries(categoryConfig).forEach(([key, config]) => {
                 const totalsForCategory = categoryTotals[key];
@@ -12237,6 +12229,8 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
                   totalActions: values.totalActions,
                   assistedHours: values.assistedHours,
                   users: userCount,
+                  adoptionUserCount: values.adoptionUsers?.size ?? 0,
+                  adoptionEnabledUsersCount: values.enabledUsers?.size ?? 0,
                   averageActionsPerUser: userCount ? values.totalActions / userCount : 0
                 };
               })
@@ -13046,6 +13040,9 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
                 : (state.filters.metric === "adoption" ? "Active users (%)" : "Total Actions");
               dom.groupValueHeader.textContent = metricHeaderLabel;
             }
+            if (dom.groupShareHeader) {
+              dom.groupShareHeader.textContent = state.filters.metric === "adoption" ? "Action share" : "Share";
+            }
             dom.groupBody.innerHTML = "";
             if (!groups.length) {
               dom.groupCaption.textContent = "No group data available for the current filters.";
@@ -13078,7 +13075,9 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
               valueCell.classList.add("value-cell");
               valueCell.textContent = state.filters.metric === "hours"
                 ? `${hoursFormatter.format(group.assistedHours)} hrs`
-                : numberFormatter.format(Math.round(group.totalActions));
+                : state.filters.metric === "adoption"
+                  ? `${formatTrendFixed(getPeriodAdoptionRate(group), 1)}%`
+                  : numberFormatter.format(Math.round(group.totalActions));
       
               const avgCell = document.createElement("td");
               avgCell.classList.add("avg-cell");

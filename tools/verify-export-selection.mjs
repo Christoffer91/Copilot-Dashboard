@@ -19,9 +19,9 @@ const password = "synthetic-fixture";
 
 // The date input itself rejects malformed dates. Import them through the actual
 // encrypted snapshot dialog, including the worker-based CSV parser.
-function snapshot(name, bounds) {
+function snapshot(name, bounds, data = csv) {
   const payload = {
-    version: 1, dataset: { data: csv, meta: { name } },
+    version: 1, dataset: { data, meta: { name } },
     filters: { timeframe: "custom", ...bounds }
   };
   const salt = randomBytes(16);
@@ -105,9 +105,9 @@ try {
     assert.deepEqual(await takeFiles(), []);
     await clearToasts();
   };
-  async function load(name, bounds) {
+  async function load(name, bounds, data) {
     await click("[data-snapshot-load]");
-    await page.fill("[data-snapshot-import-text]", snapshot(name, bounds));
+    await page.fill("[data-snapshot-import-text]", snapshot(name, bounds, data));
     await page.fill("[data-snapshot-import-password]", password);
     await click("[data-snapshot-import-submit]");
     await page.locator("[data-upload-meta]", { hasText: name }).waitFor({ state: "attached" });
@@ -289,6 +289,30 @@ try {
     await page.fill("#agentAgentsFilter", "Agent 101");
     assert.equal(await rows.count(), 1);
   });
+
+  // A repeated person and an hours-only user distinguish the group's rate
+  // from both its action count and the latest week's adoption percentage.
+  const activity = [
+    csv.split(/\r?\n/)[0],
+    "U1,North,Norway,north.test,2025-01-12,3,0.3,1,1,1,1,1",
+    "U2,North,Norway,north.test,2025-01-12,7,1.7,1,2,1,1,1",
+    "U3,North,Norway,north.test,2025-01-12,0,1,0,0,0,0,1",
+    "U1,North,Norway,north.test,2025-01-19,4,0.5,1,1,1,1,1"
+  ].join("\n");
+  await load("units.csv", { customStart: "2025-01-01" }, activity);
+  const groupValue = () => page.textContent("[data-group-body] .value-cell");
+  const latest = () => page.textContent("[data-summary-latest-metric]");
+  await click('[data-filter-metric-button="adoption"]');
+  assert.equal(await groupValue(), "66.7%");
+  assert.equal(await latest(), "100%");
+  assert.match(await page.textContent("[data-summary-latest-note]"), /33\.3 pp/);
+  await click('[data-filter-metric-button="hours"]');
+  assert.equal(await groupValue(), "3.5 hrs");
+  assert.equal(await latest(), "0.5 hrs");
+  await click('[data-filter-metric-button="actions"]');
+  assert.equal(await groupValue(), "14");
+  assert.equal(await latest(), "4");
+  console.log("PASS adoption, hours and actions in the group table and latest-period card");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

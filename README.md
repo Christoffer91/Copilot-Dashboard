@@ -44,6 +44,16 @@ A client-only dashboard for exploring Viva Insights Copilot CSV exports: filter 
 
 Optional: serve locally for stricter CSP behavior, e.g. `python3 -m http.server 8000` then visit `http://localhost:8000/copilot-dashboard.html`.
 
+## Offline export regression check
+
+Use Node.js, Playwright with Chromium (tested with 1.59.1) and the synthetic sample included here. Save the six jsDelivr scripts linked in `copilot-dashboard.html` and the `GIFJS_SCRIPT_URL` script from `assets/copilot-dashboard.js` together in a local directory. Keep the original filenames. Chromium checks the dashboard's integrity hashes when loading them.
+
+```sh
+node tools/verify-export-selection.mjs /path/to/cached-scripts
+```
+
+The check covers encrypted date filters, changes during export and retries. It renders the animated PDF sections with html2canvas and simulates GIF encoding to test cancellation. All browser requests stay local.
+
 ## Data expectations
 Supported primary CSV families:
 - **Viva Analytics Copilot Impact** style (for example 83 columns): includes `PersonId`, `MetricDate`, `Organization`, `CountryOrRegion`, `Domain`, and broad Copilot metrics.

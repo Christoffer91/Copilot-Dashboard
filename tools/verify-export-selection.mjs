@@ -87,10 +87,12 @@ try {
             const bars = Array.from(copy.querySelectorAll(".group-bar span"));
             const header = copy.querySelector(".group-table thead");
             const firstRow = copy.querySelector(".group-table tbody tr");
+            const position = header && doc.defaultView.getComputedStyle(header).position;
             window.clonedSections.push([
               copy.matches(".summary-grid") ? "summary" : "groups", style.opacity, style.animationName,
               bars.every(bar => doc.defaultView.getComputedStyle(bar).animationName === "none"),
-              !header || (firstRow && header.getBoundingClientRect().bottom <= firstRow.getBoundingClientRect().top + 1)
+              position, !header || position === "absolute" ||
+                (firstRow && header.getBoundingClientRect().bottom <= firstRow.getBoundingClientRect().top + 1)
             ]);
           }
         });
@@ -217,7 +219,7 @@ try {
   await page.waitForFunction(() => window.files.length);
   assert.deepEqual(await takeFiles(), ["pdf"]);
   assert.deepEqual(await page.evaluate(() => window.clonedSections), [
-    ["summary", "1", "none", true, true], ["groups", "1", "none", true, true]
+    ["summary", "1", "none", true, null, true], ["groups", "1", "none", true, "static", true]
   ]);
   console.log("PASS PDF captures fully visible metrics and group breakdown");
 
@@ -313,6 +315,14 @@ try {
   assert.equal(await groupValue(), "14");
   assert.equal(await latest(), "4");
   console.log("PASS adoption, hours and actions in the group table and latest-period card");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => { window.clonedSections = []; });
+  await click("[data-export-pdf]");
+  await page.waitForFunction(() => window.files.length);
+  assert.deepEqual(await takeFiles(), ["pdf"]);
+  assert.deepEqual(await page.evaluate(() => window.clonedSections[1]),
+    ["groups", "1", "none", true, "absolute", true]);
+  console.log("PASS PDF preserves the mobile group card layout");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

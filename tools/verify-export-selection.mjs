@@ -85,9 +85,12 @@ try {
             options.onclone(doc, copy);
             const style = doc.defaultView.getComputedStyle(copy);
             const bars = Array.from(copy.querySelectorAll(".group-bar span"));
+            const header = copy.querySelector(".group-table thead");
+            const firstRow = copy.querySelector(".group-table tbody tr");
             window.clonedSections.push([
               copy.matches(".summary-grid") ? "summary" : "groups", style.opacity, style.animationName,
-              bars.every(bar => doc.defaultView.getComputedStyle(bar).animationName === "none")
+              bars.every(bar => doc.defaultView.getComputedStyle(bar).animationName === "none"),
+              !header || (firstRow && header.getBoundingClientRect().bottom <= firstRow.getBoundingClientRect().top + 1)
             ]);
           }
         });
@@ -207,11 +210,14 @@ try {
   await click(total);
   console.log("PASS GIF cancellation during encoding");
 
+  // When the live table has scrolled past, a sticky header can cover an exported row.
+  await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
+  await page.waitForFunction(() => document.querySelector(".group-table").getBoundingClientRect().bottom < 0);
   await click("[data-export-pdf]");
   await page.waitForFunction(() => window.files.length);
   assert.deepEqual(await takeFiles(), ["pdf"]);
   assert.deepEqual(await page.evaluate(() => window.clonedSections), [
-    ["summary", "1", "none", true], ["groups", "1", "none", true]
+    ["summary", "1", "none", true, true], ["groups", "1", "none", true, true]
   ]);
   console.log("PASS PDF captures fully visible metrics and group breakdown");
 

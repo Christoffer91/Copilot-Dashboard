@@ -17161,6 +17161,11 @@ SYN-EXP-00002,11/9/25,0,3,1,0,1,0,0.3,1,7,2,7,Workplace Innovation Hub,Sales`
                     clonedDocument.querySelectorAll(".summary-grid, .group-card, .group-bar span").forEach(el => {
                       el.style.animation = "none";
                     });
+                    // The clone inherits the page scroll position. Keep headers above
+                    // their first row even when the live table is off screen.
+                    clonedDocument.querySelectorAll(".group-table thead, .adoption-table thead").forEach(header => {
+                      header.style.position = "static";
+                    });
                     const selectorsToHide = [
                       "[data-export-menu]",
                       "[data-enabled-licenses-export-menu]",
